@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.data/
+*.log
+.playwright/
+dist-pages/
+/*.docx
+/*.jpg
+/*.png
+*.sqlite*
