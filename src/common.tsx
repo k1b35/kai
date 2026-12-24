@@ -2,27 +2,72 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import type { Profile, Flag } from './recipes'
 
-export const staticSite = import.meta.env.MODE === 'pages'
+const remote = import.meta.env.VITE_KAI_API?.trim()
+export const cloud = remote ? new URL(remote).origin : ''
+export const staticSite = import.meta.env.MODE === 'pages' && !cloud
 export const imagePath = (file: string) => import.meta.env.BASE_URL + 'images/' + file
 
-export type Config = { email: string; ai: boolean; url: string; telegram: string; contact: string }
+export type Config = {
+  email: string
+  ai: boolean
+  provider?: string
+  revision?: number
+  offline?: boolean
+  url: string
+  telegram: string
+  contact: string
+}
 export type Message = { role: 'user' | 'assistant'; text: string }
 export type Version = { flags: Flag[]; messages: Message[]; proposal?: Flag[]; caution?: boolean }
 export type Data = { profile: Profile; favorites: string[]; versions: Record<string, Version> }
 export const empty: Data = { profile: {}, favorites: [], versions: {} }
-export async function api(path: string, payload?: unknown) {
-  const res = await fetch(
-    '/api/' + path,
-    payload
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }
-      : {},
+const sessionKey = 'kai-session:' + cloud
+export async function api(path: string, payload?: Record<string, unknown>) {
+  const headers = new Headers()
+  const token = cloud && sessionStorage.getItem(sessionKey)
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  if (payload) headers.set('Content-Type', 'application/json')
+  if (cloud && (path === 'login' || path === 'signup') && payload) {
+    const email = String(payload.email).trim().toLowerCase()
+    const enc = new TextEncoder()
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(String(payload.password)),
+      'PBKDF2',
+      false,
+      ['deriveBits'],
+    )
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('kai-chef:v1:' + email), iterations: 600000 },
+      key,
+      256,
+    )
+    const proof = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('')
+    payload = { email, proof, data: payload.data }
+  }
+  const res = await fetch(cloud + '/api/' + path, {
+    method: payload ? 'POST' : 'GET',
+    headers,
+    body: payload ? JSON.stringify(payload) : undefined,
+    credentials: cloud ? 'omit' : 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(path === 'chef' ? 55000 : 12000),
+  }).catch(() => {
+    throw Error('Сервер недоступен. Проверьте соединение и попробуйте ещё раз.')
+  })
+  const result = await res.json().catch(() => {
+    throw Error('Сервер не ответил. Попробуйте позже.')
+  })
+  if (
+    cloud &&
+    (res.status === 401 ||
+      (res.ok &&
+        (path === 'logout' || path === 'delete-account' || (path === 'session' && !result.email))))
   )
-  const result = await res.json()
+    sessionStorage.removeItem(sessionKey)
   if (!res.ok) throw Error(result.error || 'Ошибка соединения')
+  if (cloud && (path === 'login' || path === 'signup')) sessionStorage.setItem(sessionKey, result.token)
   return result
 }
 export function local<T>(key: string, fallback: T): T {

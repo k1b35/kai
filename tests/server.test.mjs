@@ -8,7 +8,14 @@ test('Изолированная база, регистрация, истори�
   const port = 43000 + Math.floor(Math.random() * 10000)
   const server = spawn(process.execPath, ['server.mjs'], {
     windowsHide: true,
-    env: { ...process.env, KAI_DB: ':memory:', PORT: String(port), OPENAI_API_KEY: '', PUBLIC_URL: '' },
+    env: {
+      ...process.env,
+      KAI_DB: ':memory:',
+      PORT: String(port),
+      OPENAI_API_KEY: '',
+      NEURALDEEP_API_KEY: '',
+      PUBLIC_URL: '',
+    },
   })
   t.after(() => server.kill())
   await once(server.stdout, 'data', { signal: AbortSignal.timeout(10000) })

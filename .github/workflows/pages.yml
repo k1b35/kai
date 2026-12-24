@@ -26,6 +26,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:pages
+        env:
+          VITE_KAI_API: ${{ vars.KAI_API_ORIGIN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist-pages

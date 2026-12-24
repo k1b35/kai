@@ -64,6 +64,8 @@ export function Chat({
   version,
   update,
   ai,
+  signIn,
+  provider,
   close,
   photo = false,
 }: {
@@ -72,6 +74,8 @@ export function Chat({
   version: Version
   update: (v: Version) => void
   ai: boolean
+  signIn?: () => void
+  provider?: string
   close: () => void
   photo?: boolean
 }) {
@@ -118,7 +122,8 @@ export function Chat({
       wait(true)
       try {
         const r = await api('chef', {
-          messages: history,
+          provider,
+          messages: image ? history.slice(-1) : history.slice(-8),
           id,
           flags: base,
           image,
@@ -129,10 +134,8 @@ export function Chat({
         return
       } catch (e) {
         notify((e as Error).message)
-        if (image) {
-          setDraft(text)
-          return
-        }
+        setDraft(text)
+        return
       } finally {
         wait(false)
       }
@@ -149,7 +152,7 @@ export function Chat({
     }
     try {
       const bitmap = await createImageBitmap(file)
-      const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height))
+      const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height))
       const c = document.createElement('canvas')
       c.width = bitmap.width * scale
       c.height = bitmap.height * scale
@@ -190,6 +193,12 @@ export function Chat({
             {m.text}
           </div>
         ))}
+        {signIn && (
+          <button className="primary" onClick={signIn}>
+            <Sparkles />
+            Войти для чата с ИИ и анализа фото
+          </button>
+        )}
         {busy && <div className="bubble assistant">Обдумываю…</div>}
         {pending && !busy && (
           <div className="proposal">
@@ -210,34 +219,51 @@ export function Chat({
       </div>
       <div className="compose">
         {image && (
-          <button className="context" onClick={() => attach('')}>
+          <button className="context" disabled={busy} onClick={() => attach('')}>
             <img src={image} alt="Фото блюда" />
             Убрать фото <Trash2 size={16} />
           </button>
         )}
         {error && <p role="alert">{error}</p>}
-        <div className="pills">
-          {prefs.length > 0 && !profile.allergy && !version.caution && (
-            <button
+        {!image && !photo && (
+          <div className="pills">
+            {prefs.length > 0 && !profile.allergy && !version.caution && (
+              <button
+                disabled={busy}
+                onClick={() => propose(prefs, recipe(id, prefs).changes.join(' '), messages)}
+              >
+                По моему профилю
+              </button>
+            )}
+            {[
+              'Без лактозы',
+              'Хочу полегче',
+              'Больше белка',
+              'Сегодня мёрзну',
+              'Меньше соли',
+              id === 'pasta' ? 'Без глютена' : 'Без пряностей',
+            ].map((q) => (
+              <button key={q} disabled={busy} onClick={() => send(q)}>
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+        {photo && !image && ai && (
+          <label className="outline upload">
+            <Camera />
+            Выбрать фото блюда
+            <input
+              type="file"
+              accept="image/*"
               disabled={busy}
-              onClick={() => propose(prefs, recipe(id, prefs).changes.join(' '), messages)}
-            >
-              По моему профилю
-            </button>
-          )}
-          {[
-            'Без лактозы',
-            'Хочу полегче',
-            'Больше белка',
-            'Сегодня мёрзну',
-            'Меньше соли',
-            id === 'pasta' ? 'Без глютена' : 'Без пряностей',
-          ].map((q) => (
-            <button key={q} disabled={busy} onClick={() => send(q)}>
-              {q}
-            </button>
-          ))}
-        </div>
+              onChange={(e) => {
+                pick(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+          </label>
+        )}
         <form
           className="composer"
           onSubmit={(e) => {
@@ -245,12 +271,13 @@ export function Chat({
             send(draft)
           }}
         >
-          {ai && (
+          {ai && !photo && (
             <label className="icon">
               <Camera />
               <input
                 aria-label="Фото блюда"
                 type="file"
+                disabled={busy}
                 accept="image/*"
                 onChange={(e) => {
                   pick(e.target.files?.[0])
@@ -262,7 +289,8 @@ export function Chat({
           <input
             aria-label="Сообщение"
             maxLength={700}
-            placeholder="Напишите сообщение…"
+            disabled={busy}
+            placeholder={photo || image ? 'Вес порции или комментарий…' : 'Напишите сообщение…'}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
           />
@@ -270,14 +298,14 @@ export function Chat({
           <button
             className="icon send"
             aria-label="Отправить"
-            disabled={busy || (!draft.trim() && !image)}
+            disabled={busy || (photo && !image) || (!draft.trim() && !image)}
           >
             <ArrowUp />
           </button>
         </form>
         <div className="fine">
           {ai
-            ? 'Сообщения и выбранное фото отправляются в OpenAI.'
+            ? 'Обработка в ' + (provider || 'OpenAI') + '. Снимок не сохраняется в истории.'
             : 'Локальный режим · Поддерживаются типовые запросы.'}
           {messages.length > 0 && (
             <button disabled={busy} onClick={() => update({ flags, messages: [] })}>
@@ -296,13 +324,16 @@ export function ProfileForm({
   account,
   email,
   logout,
+  remove,
 }: {
   initial: Profile
   save: (p: Profile) => void
   account: () => void
   email: string
   logout: () => void
+  remove?: () => Promise<void>
 }) {
+  const [confirming, confirmRemoval] = useState(false)
   const [p, set] = useState(initial)
   const [notice, notify] = useState('')
   const prefs = p.prefs || []
@@ -440,6 +471,22 @@ export function ProfileForm({
           Сохранить профиль
         </button>
       </form>
+      {remove &&
+        (confirming ? (
+          <div className="stack">
+            <p>Удалить аккаунт, профиль, избранное и историю чатов без возможности восстановления?</p>
+            <button type="button" onClick={() => confirmRemoval(false)}>
+              Отмена
+            </button>
+            <button type="button" onClick={() => remove().catch((e) => notify(e.message))}>
+              Да, удалить навсегда
+            </button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => confirmRemoval(true)}>
+            Удалить аккаунт
+          </button>
+        ))}
     </div>
   )
 }

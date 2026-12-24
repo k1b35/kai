@@ -1194,3 +1194,18 @@ summary {
     white-space: nowrap;
   }
 }
+.upload {
+  position: relative;
+  width: 100%;
+  cursor: pointer;
+}
+.upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.upload:focus-within {
+  outline: 2px solid var(--gold);
+}

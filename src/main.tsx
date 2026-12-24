@@ -31,6 +31,7 @@ import '@fontsource/lora/latin-500.css'
 import './styles.css'
 import {
   api,
+  cloud,
   amount,
   empty,
   imagePath,
@@ -70,7 +71,7 @@ function currentId(): Id {
   const value = new URLSearchParams(location.search).get('recipe') as Id
   return ids.includes(value) ? value : 'salmon'
 }
-function Auth({ data }: { data: Data }) {
+function Auth({ data, resume }: { data: Data; resume: 'chat' | 'photo' | null }) {
   const [signup, change] = useState(false),
     [error, report] = useState(''),
     [busy, wait] = useState(false)
@@ -85,6 +86,7 @@ function Auth({ data }: { data: Data }) {
         try {
           await api(signup ? 'signup' : 'login', { ...fields, ...(signup ? { data } : {}) })
           if (signup) localStorage.removeItem('kai-guest')
+          if (resume) sessionStorage.setItem('kai-resume', resume)
           location.reload()
         } catch (e) {
           report((e as Error).message)
@@ -93,6 +95,7 @@ function Auth({ data }: { data: Data }) {
       }}
     >
       <h3>{signup ? 'Регистрация' : 'Вход'}</h3>
+      {resume && <p>Войдите или создайте аккаунт, чтобы задать вопрос ИИ и отправить фото блюда.</p>}
       <label>
         Электронная почта
         <input type="email" name="email" autoComplete="email" required />
@@ -110,7 +113,11 @@ function Auth({ data }: { data: Data }) {
         />
       </label>
       {signup && (
-        <small>Текущий профиль, переписка и избранное перенесутся в аккаунт на сервере KAI.</small>
+        <small>
+          Почта служит логином. Подтверждение и сброс пароля по почте пока недоступны. Используйте
+          уникальный пароль. Профиль, переписка и избранное сохранятся в аккаунте KAI
+          {cloud ? ' в Cloudflare D1' : ''}.
+        </small>
       )}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>
@@ -182,12 +189,24 @@ function Share({ id, config }: { id: Id; config: Config }) {
 function App({ config, initial }: { config: Config; initial: Data }) {
   const [data, setData] = useState(initial)
   const [id, select] = useState(currentId)
-  const [page, show] = useState<Page | null>(null)
+  const [page, show] = useState<Page | null>(() => {
+    const next = sessionStorage.getItem('kai-resume')
+    sessionStorage.removeItem('kai-resume')
+    return config.email && (next === 'chat' || next === 'photo') ? next : null
+  })
+  const [resume, setResume] = useState<'chat' | 'photo' | null>(null)
+  const needsLogin = !!cloud && !config.email && config.ai
+  function signIn(next: 'chat' | 'photo' | null) {
+    setResume(next)
+    show('account')
+  }
   const [servings, count] = useState(2)
   const [checked, mark] = useState<string[]>([])
   const [index, advance] = useState(0)
   const [notice, notify] = useState('')
   const saved = useRef(Promise.resolve())
+  const revision = useRef(config.revision)
+  const [syncError, setSyncError] = useState('')
   const { timer, alert, alarms } = useTimers()
   const version = data.versions[id] || version0
   const fav = data.favorites.includes(id)
@@ -227,8 +246,12 @@ function App({ config, initial }: { config: Config; initial: Data }) {
       return
     }
     saved.current = saved.current
-      .then(() => api('save', { data, email: config.email }))
-      .catch(() => notify('Изменения не сохранены. Проверьте соединение и вход.'))
+      .then(async () => {
+        const result = await api('save', { data, email: config.email, revision: revision.current })
+        revision.current = result.revision
+        setSyncError('')
+      })
+      .catch((e) => setSyncError('Изменения не сохранены. ' + e.message))
   }, [data])
   useEffect(() => {
     const t = setTimeout(() => notify(''), 4000)
@@ -305,14 +328,20 @@ function App({ config, initial }: { config: Config; initial: Data }) {
         </div>
       </header>
       <main className="wrap">
+        {config.offline && (
+          <p className="warning">
+            Нет связи с сервером. Пока доступны гостевые рецепты.{' '}
+            <button onClick={() => location.reload()}>Повторить подключение</button>
+          </p>
+        )}
+        {syncError && (
+          <p className="warning" role="alert">
+            {syncError}
+          </p>
+        )}
         <section className="hero">
           <div className="visual">
-            <img
-              className="cover"
-              src={imagePath(id + '.webp')}
-              alt={info.title}
-              fetchPriority="high"
-            />
+            <img className="cover" src={imagePath(id + '.webp')} alt={info.title} fetchPriority="high" />
             <div className="tools">
               <button
                 className={'icon ' + (fav ? 'favorite' : '')}
@@ -450,7 +479,10 @@ function App({ config, initial }: { config: Config; initial: Data }) {
               </article>
             ))}
             {config.ai && (
-              <button className="outline photo" onClick={() => show('photo')}>
+              <button
+                className="outline photo"
+                onClick={() => (needsLogin ? signIn('photo') : show('photo'))}
+              >
                 <Camera />
                 Оценить блюдо по фото
                 <ChevronRight size={17} />
@@ -509,7 +541,7 @@ function App({ config, initial }: { config: Config; initial: Data }) {
                 ))}
             </div>
           )}
-          {page === 'account' && <Auth data={data} />}
+          {page === 'account' && <Auth data={data} resume={resume} />}
           {page === 'profile' && (
             <ProfileForm
               initial={data.profile}
@@ -523,7 +555,16 @@ function App({ config, initial }: { config: Config; initial: Data }) {
                   notify('Не удалось выйти')
                 }
               }}
-              account={() => show('account')}
+              account={() => signIn(null)}
+              remove={
+                cloud && config.email
+                  ? async () => {
+                      await saved.current
+                      await api('delete-account', { confirm: config.email })
+                      location.reload()
+                    }
+                  : undefined
+              }
               save={(profile) => {
                 setData({ ...data, profile })
                 show('chat')
@@ -533,7 +574,9 @@ function App({ config, initial }: { config: Config; initial: Data }) {
           {(page === 'chat' || page === 'photo') && (
             <Chat
               id={id}
-              ai={config.ai}
+              ai={config.ai && !needsLogin}
+              signIn={needsLogin ? () => signIn(page) : undefined}
+              provider={config.provider}
               profile={data.profile}
               version={version}
               update={update}
@@ -624,7 +667,7 @@ function App({ config, initial }: { config: Config; initial: Data }) {
 }
 async function start() {
   const guest = { email: '', ai: false, url: '', telegram: '', contact: '' }
-  const session = staticSite ? guest : await api('session').catch(() => guest)
+  const session = staticSite ? guest : await api('session').catch(() => ({ ...guest, offline: true }))
   const initial = session.email ? { ...empty, ...session.data } : local('guest', empty)
   createRoot(document.getElementById('root')!).render(<App config={session} initial={initial} />)
 }

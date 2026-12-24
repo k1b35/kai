@@ -10,3 +10,7 @@ dist-pages/
 /*.jpg
 /*.png
 *.sqlite*
+.wrangler/
+.dev.vars*
+.cloudflare/
+wrangler.production.json

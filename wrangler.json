@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kai-chef-api",
+  "main": "backend/worker.mjs",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "SITE_ORIGIN": "https://k1b35.github.io" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kai-chef",
+      "database_id": "local-kai",
+      "migrations_dir": "backend/migrations"
+    }
+  ],
+  "ai": { "binding": "AI" }
+}
