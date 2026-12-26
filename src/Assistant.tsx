@@ -133,7 +133,13 @@ export function Chat({
         attach('')
         return
       } catch (e) {
-        notify((e as Error).message)
+        const { message, status } = e as Error & { status?: number }
+        if (!image && result.flags && (status === 429 || (status && status >= 500))) {
+          notify(message + ' Подобрал замену по правилам рецепта без ИИ.')
+          propose(result.flags, result.text, history)
+          return
+        }
+        notify(message)
         setDraft(text)
         return
       } finally {

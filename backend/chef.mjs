@@ -110,8 +110,12 @@ const schema = {
   additionalProperties: false,
 }
 
+function neuralDeepKey(env) {
+  const key = env.NEURALDEEP_API_KEY?.trim() || ''
+  return /^sk-[A-Za-z0-9._-]{16,}$/.test(key) ? key : ''
+}
 export function provider(env) {
-  if (env.NEURALDEEP_API_KEY) return 'NeuralDeep'
+  if (neuralDeepKey(env)) return 'NeuralDeep'
   if (env.OPENAI_API_KEY) return 'OpenAI'
   return env.AI ? 'Cloudflare Workers AI' : ''
 }
@@ -150,12 +154,19 @@ export async function chef(env, { prompt, context, image }) {
     { role: 'system', content: prompt },
     { role: 'user', content },
   ]
-  if (env.NEURALDEEP_API_KEY) {
+  const apiKey = neuralDeepKey(env)
+  if (apiKey) {
     const response = await fetch('https://api.neuraldeep.ru/v1/chat/completions', {
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(42000),
-      headers: { Authorization: 'Bearer ' + env.NEURALDEEP_API_KEY, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: 'Bearer ' + apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'KAI-Chef/1.0',
+        'Accept-Encoding': 'identity',
+      },
       body: JSON.stringify({
         model: env.NEURALDEEP_MODEL || 'qwen4-35b-a3b-noreason',
         messages,
@@ -164,7 +175,11 @@ export async function chef(env, { prompt, context, image }) {
         stream: false,
       }),
     })
-    if (!response.ok) throw Error('model')
+    if (!response.ok) {
+      const error = new Error('model')
+      error.status = response.status
+      throw error
+    }
     const result = await response.json()
     return parseReply(result.choices?.[0]?.message?.content, !!image)
   }

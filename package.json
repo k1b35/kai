@@ -5,6 +5,7 @@
   "scripts": {
     "api:check": "wrangler deploy --dry-run",
     "api:deploy": "node backend/deploy.mjs",
+    "api:smoke": "node backend/smoke.mjs",
     "dev": "node server.mjs --dev",
     "build": "tsc --noEmit && vite build",
     "build:pages": "tsc --noEmit && vite build --mode pages --base=/kai/ --outDir dist-pages",
@@ -27,6 +28,7 @@
     "esbuild": "^0.28.2",
     "miniflare": "4.20260730.0",
     "prettier": "^3.10.3",
+    "sharp": "^0.35.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "wrangler": "^4.177.0"

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -21,6 +21,11 @@ const remote = run(['d1', 'list', '--json'], { json: true }).find((row) => row.n
 if (!remote?.uuid) throw Error('Create D1 database kai-chef before deploying')
 db.database_id = remote.uuid
 const file = 'wrangler.production.json'
+if (existsSync(file)) {
+  const previous = JSON.parse(readFileSync(file, 'utf8'))
+  if (previous.d1_databases[0].database_id !== db.database_id)
+    throw Error('База D1 отличается от предыдущей. Проверьте аккаунт Cloudflare.')
+}
 writeFileSync(file, JSON.stringify(config, null, 2))
 const use = ['--config', file]
 run(['d1', 'migrations', 'apply', 'DB', '--remote', ...use])

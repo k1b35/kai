@@ -66,7 +66,13 @@ export async function api(path: string, payload?: Record<string, unknown>) {
         (path === 'logout' || path === 'delete-account' || (path === 'session' && !result.email))))
   )
     sessionStorage.removeItem(sessionKey)
-  if (!res.ok) throw Error(result.error || 'Ошибка соединения')
+  if (!res.ok) {
+    const message =
+      path === 'chef' && res.status >= 500
+        ? 'ИИ временно недоступен. Попробуйте позже.'
+        : result.error || 'Ошибка соединения'
+    throw Object.assign(new Error(message), { status: res.status })
+  }
   if (cloud && (path === 'login' || path === 'signup')) sessionStorage.setItem(sessionKey, result.token)
   return result
 }

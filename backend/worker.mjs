@@ -159,7 +159,13 @@ async function route(request, env, path) {
       return reject('Лимит запросов исчерпан. Попробуйте позже.', 429)
     try {
       return Response.json(await chef(env, input))
-    } catch {
+    } catch (e) {
+      if (e.status === 429) return reject('Лимит модели исчерпан. Попробуйте позже.', 429)
+      if ([401, 402, 403].includes(e.status))
+        return reject(
+          'Модель временно недоступна. Администратору нужно проверить доступ к провайдеру.',
+          503,
+        )
       return reject('Не удалось получить ответ от модели. Повторите запрос позже.', 502)
     }
   }

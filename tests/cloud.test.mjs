@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { Miniflare } from 'miniflare'
 import { build } from 'esbuild'
-import { chef, prepare } from '../backend/chef.mjs'
+import { chef, prepare, provider } from '../backend/chef.mjs'
 
 const origin = 'https://k1b35.github.io'
 const data = { favorites: ['salmon'], versions: {}, profile: { name: 'Тест' } }
@@ -34,7 +34,12 @@ test('Вход и синхронизация через Cloudflare Worker с в�
         script: code.outputFiles[0].text,
         compatibilityDate: '2026-04-01',
         d1Databases: ['DB'],
-        bindings: { AUTH_SECRET: randomBytes(32).toString('hex'), SITE_ORIGIN: origin },
+        bindings: {
+          AUTH_SECRET: randomBytes(32).toString('hex'),
+          SITE_ORIGIN: origin,
+          NEURALDEEP_API_KEY: 'sk-' + randomBytes(16).toString('hex'),
+        },
+        outboundService: () => new Response('private', { status: 401 }),
       },
     ],
   })
@@ -72,6 +77,14 @@ test('Вход и синхронизация через Cloudflare Worker с в�
   assert.equal((await send('login', { ...auth, proof: 'a'.repeat(64) })).status, 401)
   assert.equal((await send('session', null, token)).email, auth.email)
   assert.equal((await send('chef', request)).status, 401)
+  assert.equal((await send('session', null, token)).provider, 'NeuralDeep')
+  assert.equal(
+    (await send('chef', { ...request, provider: 'Cloudflare Workers AI' }, token)).status,
+    409,
+  )
+  const failure = await send('chef', { ...request, provider: 'NeuralDeep' }, token)
+  assert.equal(failure.status, 503)
+  assert.doesNotMatch(failure.error, /private|401|sk-/)
   const save = { data: { ...data, favorites: ['pasta'] }, email: auth.email, revision: 0 }
   assert.equal((await send('save', save, token)).revision, 1)
   assert.equal((await send('save', save, token)).status, 409)
@@ -115,4 +128,45 @@ test('Чат принимает структурированные ответы 
     )
   assert.deepEqual((await run(['dairy', 'mild', 'warm'])).flags, ['dairy', 'mild'])
   await assert.rejects(run(['unknown']))
+})
+
+test('Неполный ключ не отключает Workers AI и не отправляется провайдеру', async (t) => {
+  const outbound = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected request'))
+  for (const key of ['', ' ', '\u0016', 'sk-short', 'sk-' + 'x'.repeat(20) + '\nsecond']) {
+    const env = { NEURALDEEP_API_KEY: key, AI: { run: async () => ({ response: 'Паста' }) } }
+    assert.equal(provider(env), 'Cloudflare Workers AI')
+    assert.equal((await chef(env, prepare(request))).reply, 'Паста')
+    assert.equal(provider({ NEURALDEEP_API_KEY: key }), '')
+  }
+  assert.equal(outbound.mock.callCount(), 0)
+})
+
+test('NeuralDeep получает текст и фото по отдельности, без перенаправления ключа', async (t) => {
+  const key = 'sk-' + randomBytes(16).toString('hex')
+  const env = { NEURALDEEP_API_KEY: ' ' + key + '\r\n', AI: { run: assert.fail } }
+  assert.equal(provider(env), 'NeuralDeep')
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.neuraldeep.ru/v1/chat/completions')
+    assert.equal(init.redirect, 'manual')
+    assert.equal(init.headers.Authorization, 'Bearer ' + key)
+    const { messages, model } = JSON.parse(init.body)
+    assert.equal(model, 'qwen4-35b-a3b-noreason')
+    const parts = messages[1].content
+    const isPhoto = Array.isArray(parts)
+    if (isPhoto) assert.equal(parts[1].image_url.url, photo)
+    else assert.equal(JSON.parse(parts).question, 'Порция 350 г')
+    const content = isPhoto ? 'Паста' : JSON.stringify({ reply: 'Без сливок', flags: ['dairy'] })
+    return Response.json({ choices: [{ message: { content } }] })
+  })
+  assert.deepEqual(await chef(env, prepare(request)), { reply: 'Паста', flags: [] })
+  assert.deepEqual(await chef(env, prepare({ ...request, image: undefined })), {
+    reply: 'Без сливок',
+    flags: ['dairy'],
+  })
+})
+
+test('Ошибка доступа NeuralDeep не приводит к передаче запроса второй модели', async (t) => {
+  const env = { NEURALDEEP_API_KEY: 'sk-' + randomBytes(16).toString('hex'), AI: { run: assert.fail } }
+  t.mock.method(globalThis, 'fetch', async () => new Response('private', { status: 401 }))
+  await assert.rejects(chef(env, prepare(request)), { message: 'model', status: 401 })
 })
